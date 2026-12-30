@@ -1,12 +1,75 @@
+import base64
+import hashlib
+import hmac
 import json
+import os
 import re
+import struct
+import sys
 import time
 import traceback
+import urllib.parse
 
 from PtpUploader.MyGlobals import MyGlobals
 from PtpUploader.PtpMovieSearchResult import PtpMovieSearchResult
 from PtpUploader.PtpUploaderException import *
 from PtpUploader.Settings import Settings
+
+
+def __GenerateTotpCode(secret: str) -> str:
+    """Generate a TOTP code (RFC 6238) from a base32 secret or an otpauth:// URI.
+
+    Implemented with the standard library only, so no extra dependency is needed.
+    """
+    if "://" in secret:
+        # Full otpauth:// URI, e.g. otpauth://totp/PTP:user?secret=XXXX&issuer=PTP
+        query = urllib.parse.parse_qs(urllib.parse.urlparse(secret).query)
+        secret = query.get("secret", [""])[0]
+
+    secret = re.sub(r"\s+", "", secret).upper().rstrip("=")
+    # Base32 decoding requires the length to be a multiple of 8.
+    secret += "=" * ((-len(secret)) % 8)
+    key = base64.b32decode(secret)
+
+    counter = int(time.time()) // 30
+    digest = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    binary = struct.unpack(">I", digest[offset : offset + 4])[0] & 0x7FFFFFFF
+    return str(binary % 1000000).zfill(6)
+
+
+def __GetTfaCode() -> str:
+    """Resolve the 2FA code for automated (headless) and interactive use.
+
+    Priority:
+      1. PTP_TFA_CODE environment variable (static code, last resort).
+      2. ptp.tfa_secret config value -> generate the current TOTP code automatically.
+      3. Interactive prompt, but only if stdin is a TTY (avoids crashing in containers).
+    """
+    code = os.environ.get("PTP_TFA_CODE", "").strip()
+    if code:
+        return code
+
+    from PtpUploader.Settings import config
+
+    try:
+        secret = config.ptp.tfa_secret or ""
+    except Exception:
+        secret = ""
+    secret = str(secret).strip()
+    if secret:
+        MyGlobals.Logger.info("Generating 2FA code from the configured TOTP secret.")
+        return __GenerateTotpCode(secret)
+
+    if sys.stdin is not None and sys.stdin.isatty():
+        return input("Enter 2FA auth code:")
+
+    raise PtpUploaderInvalidLoginException(
+        "PTP requires a 2FA code but none is available and stdin is not a terminal "
+        "(typical in a container). Set 'tfa_secret' under 'ptp:' in config.yml "
+        "(the secret/key shown by PTP when enabling 2FA, or the whole otpauth:// link), "
+        "or set the PTP_TFA_CODE environment variable to a current code."
+    )
 
 
 def __LoginInternal():
@@ -72,7 +135,7 @@ def __LoginInternal():
             )
 
         if jsonLoad["Result"] == "TfaRequired":
-            postData["TfaCode"] = input("Enter 2FA auth code:")
+            postData["TfaCode"] = __GetTfaCode()
             postData["TfaType"] = "normal"
             response = MyGlobals.session.post(
                 "https://passthepopcorn.me/ajax.php?action=login", data=postData

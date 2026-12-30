@@ -1,3 +1,10 @@
+## [Unreleased]
+### Added
+- Automated PTP 2FA (TOTP): set `ptp.tfa_secret` in config.yml (base32 secret or
+  otpauth:// link) and PtpUploader generates the 6-digit code automatically. This fixes
+  the crash when running headless (e.g. in a container), where the old interactive
+  `input()` prompt for the code hit EOF.
+
 ## [0.12.2]
 ### Fixed
 - Fix mediainfo error by ensuring IncludedFileList is set
