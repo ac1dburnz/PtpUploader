@@ -6,6 +6,11 @@ ptp:
   username:
   password:
   announce_url:  # Can be found on the upload form
+  # Optional: PTP 2FA (TOTP) secret for fully automated logins (headless/container).
+  # Paste either the base32 secret/key PTP showed when 2FA was enabled, or the whole
+  # otpauth:// link from your authenticator app. PtpUploader then generates the
+  # 6-digit code automatically, so no manual code entry is required at startup.
+  tfa_secret:
 web:
   # This is used for various scripts to send jobs to PtpUploader remotely
   api_key:
